@@ -12,7 +12,7 @@
 #
 # All packages are batch 5: the GENERATED TeX Live groups (specs written by
 # tools/texlive-splitter from a tlnet snapshot — do not edit by hand).
-# Rolled biweekly by texlive-update.yml; never swept (no [pkg.updates]
+# Rolled every four days by texlive-update.yml; never swept (no [pkg.updates]
 # tables by design, so there is no update.yml in this repo).
 
 # --------------------------------------------------------------- groups
@@ -76,7 +76,7 @@ batch = 5
 batch = 5
 
 # texlive rolling groups (batch 5): generated specs owned by the
-# biweekly texlive roll (.github/workflows/texlive-update.yml);
+# four-day texlive roll (.github/workflows/texlive-update.yml);
 # never swept by the Monday update.yml — no updates tables, the
 # roll rewrites the specs wholesale.
 

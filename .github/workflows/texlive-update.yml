@@ -1,8 +1,8 @@
-# texlive-update — biweekly rolling TeX Live snapshot (the per-group split).
+# texlive-update — four-day rolling TeX Live snapshot (the per-group split).
 #
 # The 20 texlive packages (18 collection groups + texlive-bin + texlive-meta,
 # batch 5) are GENERATED specs owned by this workflow — the Monday update.yml
-# sweep never touches them (no updates tables in the registry). Every two weeks:
+# sweep never touches them (no updates tables in the registry). Every four days:
 #
 #   1. tools/texlive-splitter/roll.py probes the newest daily snapshot of the
 #      rolling tlnet archive (texlive.info/tlnet-archive — daily snapshots of
@@ -24,11 +24,9 @@ name: texlive-update
 
 on:
   schedule:
-    # biweekly: Wednesdays 04:17 UTC on even ISO weeks. The first roll
-    # shipped the 20260925 snapshot (ISO week 40); flip the guard constant
-    # to 1 to shift the cadence by one week (a 53-week year shifts it once
-    # on its own).
-    - cron: "17 04 * * 3"
+    # GitHub cron has calendar fields, not an every-N-days interval. Run daily
+    # and let the UTC anchor guard below select a true four-day cadence.
+    - cron: "17 04 * * *"
   workflow_dispatch:
     inputs:
       snapshot:
@@ -60,22 +58,27 @@ jobs:
         run: |
           git config user.name "halcyon-autoupdate"
           git config user.email "aahsnr041@proton.me"
-      - name: ISO-week parity guard
+      - name: Four-day UTC cadence guard
         id: parity
         if: github.event_name == 'schedule'
         run: |
           set -eu
-          # scheduled runs roll every second Wednesday; manual dispatches
-          # always roll
-          if [ $((10#$(date +%V) % 2)) -ne 0 ]; then
-            echo "ISO week $(date +%V) is odd — not a texlive roll week"
+          # Anchor to the first shipped snapshot date. UTC date arithmetic
+          # keeps the cadence stable across month, leap-year, and ISO-year
+          # boundaries. Manual dispatches bypass this guard.
+          anchor=2026-09-25
+          today=$(date -u +%F)
+          days=$(( ($(date -u -d "$today" +%s) - $(date -u -d "$anchor" +%s)) / 86400 ))
+          if [ "$days" -lt 0 ] || [ $((days % 4)) -ne 0 ]; then
+            echo "UTC date $today is not on the four-day texlive roll cadence"
             echo "roll=skip" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          echo "ISO week $(date +%V) — rolling"
+          echo "UTC date $today is on the four-day texlive roll cadence"
           echo "roll=roll" >> "$GITHUB_OUTPUT"
       - name: Roll, commit and push
         # the guard ends only its own step — gate the real work on it
+        id: roll
         if: steps.parity.outputs.roll != 'skip'
         run: |
           set -euo pipefail
@@ -114,6 +117,56 @@ jobs:
             git fetch origin main
             git reset --hard origin/main
           done
-          # a GITHUB_TOKEN push does not trigger workflow runs — dispatch the
-          # cascade explicitly
-          GH_TOKEN="${{ github.token }}" gh workflow run copr-build.yml --ref main
+      - name: Recover or dispatch Copr build
+        # Also check on an ineligible scheduled day: a prior roll may have
+        # committed successfully before its Copr dispatch failed.
+        if: always() && (steps.roll.outcome == 'success' || steps.parity.outputs.roll == 'skip')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          roll_sha=$(git log origin/main --format=%H \
+            --grep='^texlive: roll to tlnet snapshot ' -n 1)
+          if [ -z "$roll_sha" ]; then
+            echo "no TeX Live roll commit found; no recovery dispatch needed"
+            exit 0
+          fi
+
+          # A GITHUB_TOKEN push does not trigger workflows. Any existing
+          # workflow_dispatch for this exact roll commit means it was
+          # dispatched; build failures are reported by copr-build.yml and must
+          # not loop daily. The run title carries the roll SHA even if main
+          # has moved since the roll commit.
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/copr-build.yml/runs?event=workflow_dispatch&per_page=100")
+          title="TeX Live roll $roll_sha"
+          satisfied=$(jq --arg title "$title" '[.workflow_runs[] | select(.display_title == $title)] | length' <<<"$runs")
+          if [ "$satisfied" -gt 0 ]; then
+            echo "Copr build for roll commit $roll_sha was already dispatched"
+            exit 0
+          fi
+
+          packages=$(git diff-tree --no-commit-id --name-only -r "$roll_sha" \
+            | sed -n 's#^pkgs/\([^/]*\)/.*#\1#p' | sort -u | paste -sd ' ' -)
+          [ -n "$packages" ] || { echo "roll commit $roll_sha has no package paths"; exit 1; }
+          for attempt in 1 2 3; do
+            if [ "$attempt" -gt 1 ]; then
+              runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/copr-build.yml/runs?event=workflow_dispatch&per_page=100")
+              satisfied=$(jq --arg title "$title" '[.workflow_runs[] | select(.display_title == $title)] | length' <<<"$runs")
+              if [ "$satisfied" -gt 0 ]; then
+                echo "Copr build for roll commit $roll_sha was dispatched during retry"
+                exit 0
+              fi
+            fi
+            if gh workflow run copr-build.yml --ref main \
+              -f only="$packages" -f roll_commit="$roll_sha"; then
+              echo "dispatched Copr build for $packages (roll commit $roll_sha)"
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "dispatch attempt $attempt failed; retrying"
+              sleep 5
+            fi
+          done
+          echo "Copr dispatch failed after 3 attempts"
+          exit 1

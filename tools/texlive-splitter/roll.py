@@ -44,7 +44,7 @@ import splitter  # noqa: E402
 ARCHIVE_ROOT = "https://texlive.info/tlnet-archive"
 SCHEME = "scheme-full"
 # halcyon trim (2026-09-29, maintainer decision): groups the image does not
-# want. Pruned from the partition after scheme-full is split, so the biweekly
+# want. Pruned from the partition after scheme-full is split, so the four-day
 # roll can never regenerate or re-add them: their specs are not written, they
 # never enter the registry again, and texlive-meta's Requires shrink to the
 # survivors automatically. Surviving groups' cross-group Requires pointing
@@ -188,7 +188,7 @@ def registry_sync(names: list[str], registry: Path, dry_run: bool) -> bool:
     block = [
         "",
         "# texlive rolling groups (batch 5): generated specs owned by the",
-        "# biweekly texlive roll (.github/workflows/texlive-update.yml);",
+        "# four-day texlive roll (.github/workflows/texlive-update.yml);",
         "# never swept by the Monday update.yml — no updates tables, the",
         "# roll rewrites the specs wholesale.",
     ]

@@ -24,6 +24,7 @@
 # Copr as a lowest-priority bootstrap for fresh projects, and Terra 44 (it
 # supplies anda-srpm-macros, which Fedora 44 does not carry).
 name: copr-build
+run-name: ${{ inputs.roll_commit != '' && format('TeX Live roll {0}', inputs.roll_commit) || 'copr-build' }}
 
 on:
   push:
@@ -35,6 +36,10 @@ on:
     inputs:
       only:
         description: "Packages to build (space separated); empty = all"
+        required: false
+        default: ""
+      roll_commit:
+        description: "TeX Live roll commit this build recovers (workflow use)"
         required: false
         default: ""
 
